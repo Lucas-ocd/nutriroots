@@ -522,6 +522,22 @@ class NutriRootsApp {
         return digits.length === 10 ? "549" + digits : digits;
     }
 
+    // Ordena los platos según su número de orden (1, 2, 3...) manteniendo el orden relativo de los que no tienen orden asignado
+    sortMenuItems(menu) {
+        if (!Array.isArray(menu)) return [];
+        return menu
+            .map((item, idx) => ({ item, idx }))
+            .sort((a, b) => {
+                const orderA = Number.isFinite(Number(a.item?.order)) && a.item?.order !== null && a.item?.order !== "" ? Number(a.item.order) : null;
+                const orderB = Number.isFinite(Number(b.item?.order)) && b.item?.order !== null && b.item?.order !== "" ? Number(b.item.order) : null;
+                if (orderA !== null && orderB !== null) return orderA - orderB || a.idx - b.idx;
+                if (orderA !== null) return -1;
+                if (orderB !== null) return 1;
+                return a.idx - b.idx;
+            })
+            .map(entry => entry.item);
+    }
+
     // Modifica el menú en Firebase de forma segura: lee la última versión, aplica SOLO el cambio y guarda.
     // Así un celular/pestaña con datos viejos nunca pisa los cambios hechos desde otro lado.
     async updateMenuRemote(mutator, { history = true } = {}) {
@@ -530,7 +546,7 @@ class NutriRootsApp {
             const result = await db.runTransaction(async (tx) => {
                 const snap = await tx.get(ref);
                 const current = snap.exists && snap.data() && Array.isArray(snap.data().data) ? snap.data().data : [];
-                const next = JSON.parse(JSON.stringify(mutator(JSON.parse(JSON.stringify(current)))));
+                const next = this.sortMenuItems(JSON.parse(JSON.stringify(mutator(JSON.parse(JSON.stringify(current))))));
                 tx.set(ref, { data: next });
                 return next;
             });
@@ -568,14 +584,14 @@ class NutriRootsApp {
             const companiesDoc = await db.collection("nutriroots_data").doc("companies").get();
 
             if (menuDoc.exists && menuDoc.data() && Array.isArray(menuDoc.data().data)) {
-                this.menu = menuDoc.data().data;
+                this.menu = this.sortMenuItems(menuDoc.data().data);
                 this.migrateMenuCategories();
             } else {
                 // Si en Firebase no existe el documento, usamos localStorage solo como lectura local
                 const localMenu = localStorage.getItem("nr_menu_unified_v2");
                 if (localMenu) {
                     try {
-                        this.menu = JSON.parse(localMenu);
+                        this.menu = this.sortMenuItems(JSON.parse(localMenu));
                         this.migrateMenuCategories();
                     } catch (e) {
                         this.menu = [];
@@ -3407,7 +3423,7 @@ class NutriRootsApp {
                         <img src="${imageUrl}" alt="${item.name}" style="width: 50px; height: 50px; border-radius: var(--radius-sm); object-fit: cover;" onerror="this.src='https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&w=400&q=80'">
                         <div style="flex-grow: 1; min-width: 0;">
                             <h4 style="font-size: 0.95rem; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${item.name}</h4>
-                            <div style="font-size: 0.8rem; color: var(--dark-muted);">${item.category}</div>
+                            <div style="font-size: 0.8rem; color: var(--dark-muted);">${item.order != null ? `<strong style="color: var(--primary);">#${item.order}</strong> · ` : ''}${item.category}</div>
                             <div style="font-weight: 700; font-size: 0.9rem; color: var(--primary); margin-top: 0.1rem;">$${item.price.toLocaleString("es-AR")}</div>
                         </div>
                     </div>
@@ -3508,6 +3524,8 @@ class NutriRootsApp {
                 }
 
                 document.getElementById("menu-image").value = item.image || "";
+                const orderInput = document.getElementById("menu-order");
+                if (orderInput) orderInput.value = item.order ?? "";
                 document.getElementById("menu-stock").value = item.stock ?? "";
                 document.getElementById("menu-available").checked = item.available;
 
@@ -3522,6 +3540,8 @@ class NutriRootsApp {
             document.getElementById("menu-type-select").value = "particular";
             document.getElementById("menu-tag").value = "";
             document.getElementById("menu-available").checked = true;
+            const orderInput = document.getElementById("menu-order");
+            if (orderInput) orderInput.value = "";
             document.getElementById("menu-stock").value = "";
 
             document.getElementById("menu-kcal").value = "";
@@ -3553,6 +3573,10 @@ class NutriRootsApp {
         const image = document.getElementById("menu-image").value.trim();
         const available = document.getElementById("menu-available").checked;
 
+        const orderInput = document.getElementById("menu-order");
+        const orderStr = orderInput ? orderInput.value.trim() : "";
+        const order = orderStr === "" ? null : parseInt(orderStr, 10);
+
         const stockStr = document.getElementById("menu-stock").value.trim();
         const stock = stockStr === "" ? null : parseInt(stockStr, 10);
 
@@ -3562,6 +3586,10 @@ class NutriRootsApp {
         }
         if (!Number.isFinite(price) || price < 0) {
             alert("Ingresá un precio válido (número mayor o igual a 0).");
+            return;
+        }
+        if (order !== null && (!Number.isFinite(order) || order < 1)) {
+            alert("El orden debe ser un número entero mayor o igual a 1, o dejarlo vacío.");
             return;
         }
         if (stock !== null && (!Number.isFinite(stock) || stock < 0)) {
@@ -3586,11 +3614,11 @@ class NutriRootsApp {
                 // Editar existente (sobre la última versión guardada en Firebase)
                 const index = menu.findIndex(item => item.id === id);
                 if (index > -1) {
-                    menu[index] = { ...menu[index], name, description, category, price, type, tag, image, stock, available, macros };
+                    menu[index] = { ...menu[index], name, description, category, price, type, tag, image, order, stock, available, macros };
                 }
             } else {
                 // Crear nuevo
-                menu.push({ id: newId, name, description, category, price, type, tag, image, stock, available, macros });
+                menu.push({ id: newId, name, description, category, price, type, tag, image, order, stock, available, macros });
             }
             return menu;
         });

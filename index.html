@@ -1091,12 +1091,22 @@
                     </select>
                 </div>
                 
-                <div class="form-group">
-                    <label for="menu-stock" style="display: flex; justify-content: space-between;">
-                        <span>Stock (Límite de unidades)</span>
-                        <span style="font-weight: normal; color: var(--gray-500); font-size: 0.8rem;">Opcional</span>
-                    </label>
-                    <input type="number" id="menu-stock" placeholder="Ej. 15 (Dejar vacío si no hay límite)" min="0">
+                <div class="form-row">
+                    <div class="form-group">
+                        <label for="menu-order" style="display: flex; justify-content: space-between;">
+                            <span>Orden en el menú</span>
+                            <span style="font-weight: normal; color: var(--gray-500); font-size: 0.8rem;">Opcional</span>
+                        </label>
+                        <input type="number" id="menu-order" placeholder="Ej. 1, 2, 3..." min="1" step="1">
+                    </div>
+
+                    <div class="form-group">
+                        <label for="menu-stock" style="display: flex; justify-content: space-between;">
+                            <span>Stock (Límite de unidades)</span>
+                            <span style="font-weight: normal; color: var(--gray-500); font-size: 0.8rem;">Opcional</span>
+                        </label>
+                        <input type="number" id="menu-stock" placeholder="Ej. 15 (Dejar vacío si no hay límite)" min="0">
+                    </div>
                 </div>
                 
                 <div class="form-group">
