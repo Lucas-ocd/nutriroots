@@ -29,6 +29,7 @@
         
         <div class="nav-actions">
             <a class="nav-link active" id="nav-client-link" onclick="app.handleCatalogLinkClick()">Opción de menús</a>
+            <a class="nav-link" id="nav-ayr-admin-link" onclick="app.showView('ayr-admin')" style="display: none;">Panel / Historial AYR</a>
             <a class="nav-link zones-entry" id="nav-zones-link" onclick="app.handleZonesLinkClick()">Zonas y Envíos</a>
             <a class="nav-link" id="nav-admin-link" onclick="app.handleAdminLinkClick()">Panel Admin</a>
             
@@ -946,6 +947,85 @@
                         </div>
                     </div>
 
+                </div>
+            </div>
+        </section>
+
+        <!-- VISTA PANEL SEMANAL E HISTORIAL PARA AYR -->
+        <section id="view-ayr-admin" class="view-section" style="display: none;">
+            <div style="max-width: 1120px; margin: 2rem auto; padding: 0 1.25rem;">
+                <div class="admin-panel-card" style="margin-bottom: 1.5rem;">
+                    <div class="panel-header" style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 1rem;">
+                        <div>
+                            <h2 style="font-size: 1.45rem; font-weight: 800; color: var(--dark); margin-bottom: 0.25rem;">Panel de Pedidos e Historial — AYR</h2>
+                            <p style="font-size: 0.9rem; color: var(--dark-muted);">Consultá qué se cargó en cada semana y el resumen de viandas por plato.</p>
+                        </div>
+                        <div style="display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center;">
+                            <button type="button" class="btn-secondary" onclick="app.showView('client')" style="padding: 0.55rem 1rem; font-size: 0.88rem;">← Volver al Menú</button>
+                            <button type="button" class="btn-secondary" onclick="app.exportAyrWeekCSV()" style="padding: 0.55rem 1rem; font-size: 0.88rem;">Descargar CSV</button>
+                            <button type="button" class="btn-primary" onclick="app.refreshAyrOrders()" style="padding: 0.55rem 1rem; font-size: 0.88rem;">Actualizar</button>
+                        </div>
+                    </div>
+
+                    <div id="ayr-sync-notice" style="display: none; margin-top: 1rem; padding: 0.75rem 1rem; border-radius: var(--radius-sm); background: #fffbeb; border: 1px solid #fde68a; color: #92400e; font-size: 0.85rem;"></div>
+
+                    <div style="margin-top: 1.2rem; display: flex; flex-wrap: wrap; align-items: center; gap: 0.8rem;">
+                        <label for="ayr-week-select" style="font-weight: 700; font-size: 0.9rem; color: var(--dark);">Semana:</label>
+                        <select id="ayr-week-select" onchange="app.changeAyrWeek(this.value)" style="min-width: 280px; padding: 0.65rem 0.9rem; border-radius: var(--radius-md); border: 1px solid var(--gray-300); background: var(--white); font-size: 0.92rem; cursor: pointer;"></select>
+                    </div>
+                </div>
+
+                <div class="stats-grid" style="margin-bottom: 1.5rem;">
+                    <div class="stat-card">
+                        <span class="stat-label">Pedidos de la semana</span>
+                        <span class="stat-value" id="ayr-stat-orders">0</span>
+                    </div>
+                    <div class="stat-card">
+                        <span class="stat-label">Total de viandas</span>
+                        <span class="stat-value" id="ayr-stat-items">0</span>
+                    </div>
+                    <div class="stat-card">
+                        <span class="stat-label">Personas distintas</span>
+                        <span class="stat-value" id="ayr-stat-people">0</span>
+                    </div>
+                </div>
+
+                <div class="admin-panel-card" style="margin-bottom: 1.5rem;">
+                    <h3 style="font-size: 1.15rem; font-weight: 700; margin-bottom: 1rem;">Resumen por Plato / Menú</h3>
+                    <div class="table-responsive">
+                        <table class="orders-table">
+                            <thead>
+                                <tr>
+                                    <th style="text-align: left;">Menú / Plato</th>
+                                    <th style="text-align: right; width: 140px;">Cantidad Total</th>
+                                </tr>
+                            </thead>
+                            <tbody id="ayr-summary-table-body">
+                                <!-- Dinámico -->
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <div class="admin-panel-card">
+                    <h3 style="font-size: 1.15rem; font-weight: 700; margin-bottom: 1rem;">Historial de Pedidos Cargados</h3>
+                    <div class="table-responsive">
+                        <table class="orders-table">
+                            <thead>
+                                <tr>
+                                    <th>Fecha y Hora</th>
+                                    <th>ID</th>
+                                    <th>Persona / Empleado</th>
+                                    <th>Platos Solicitados</th>
+                                    <th>Notas</th>
+                                    <th>Estado</th>
+                                </tr>
+                            </thead>
+                            <tbody id="ayr-orders-table-body">
+                                <!-- Dinámico -->
+                            </tbody>
+                        </table>
+                    </div>
                 </div>
             </div>
         </section>

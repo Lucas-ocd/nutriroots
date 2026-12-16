@@ -218,6 +218,8 @@ class NutriRootsApp {
         this.activeCompany = null; // Empresa activa ('nutriroots' o 'corporativo')
         this.adminSession = null; // Sesión de administrador activa ('nutriroots' o 'corporativo')
         this.clientCompany = null; // Empresa cliente activa (solo en catálogo corporativo)
+        this.selectedAyrWeek = ""; // Semana seleccionada en el panel de AYR
+        this.ayrOrdersSyncError = false;
         this.companies = []; // Lista de empresas clientes autorizadas (solo corporativo)
         this.catalogType = "particular"; // Catálogo de viandas activo ('particular' o 'corporativo')
         this.lastOrder = null; // Último pedido registrado para mostrar resumen en pantalla de éxito
@@ -738,21 +740,30 @@ class NutriRootsApp {
         return match ? `menu-${match[0]}` : "menu-1";
     }
 
+    isAyrCompany(name) {
+        return String(name || "").trim().toLowerCase() === "ayr";
+    }
+
     updateNavVisibility(viewName) {
         this.applyZonesVisibility();
         const cartToggle = document.getElementById("btn-cart-toggle");
         const navClientLink = document.getElementById("nav-client-link");
+        const navAyrAdminLink = document.getElementById("nav-ayr-admin-link");
         const navZonesLink = document.getElementById("nav-zones-link");
         const navAdminLink = document.getElementById("nav-admin-link");
 
         const catalogViews = ["client", "checkout"];
         const showCart = catalogViews.includes(viewName);
+        const showAyrAdmin = this.isAyrCompany(this.clientCompany) && this.catalogType === "corporativo" && viewName !== "landing" && viewName !== "admin";
 
         if (cartToggle) {
             cartToggle.style.display = showCart ? "inline-flex" : "none";
         }
         if (navClientLink) {
             navClientLink.style.display = viewName === "landing" ? "none" : "";
+        }
+        if (navAyrAdminLink) {
+            navAyrAdminLink.style.display = showAyrAdmin ? "" : "none";
         }
         if (navZonesLink) {
             const showZones = this.zonesEnabled || !!this.adminSession;
@@ -1807,6 +1818,10 @@ class NutriRootsApp {
         if (viewName === "zones" && !this.zonesEnabled && !this.adminSession) {
             viewName = "landing";
         }
+        // El panel semanal de AYR solo es accesible con sesión activa de AYR
+        if (viewName === "ayr-admin" && !this.isAyrCompany(this.clientCompany)) {
+            viewName = "landing";
+        }
         this.currentView = viewName;
 
         // Ocultar todas las secciones
@@ -1816,9 +1831,11 @@ class NutriRootsApp {
 
         // Quitar active de nav links
         const navClientLink = document.getElementById("nav-client-link");
+        const navAyrAdminLink = document.getElementById("nav-ayr-admin-link");
         const navAdminLink = document.getElementById("nav-admin-link");
         const navZonesLink = document.getElementById("nav-zones-link");
         if (navClientLink) navClientLink.classList.remove("active");
+        if (navAyrAdminLink) navAyrAdminLink.classList.remove("active");
         if (navAdminLink) navAdminLink.classList.remove("active");
         if (navZonesLink) navZonesLink.classList.remove("active");
 
@@ -1845,6 +1862,11 @@ class NutriRootsApp {
                 activeSection.style.display = "block";
                 if (viewName === "client" && navClientLink) {
                     navClientLink.classList.add("active");
+                }
+                if (viewName === "ayr-admin") {
+                    if (navAyrAdminLink) navAyrAdminLink.classList.add("active");
+                    this.renderAyrAdminView();
+                    this.refreshAyrOrders();
                 }
                 if (viewName === "zones") {
                     if (navZonesLink) navZonesLink.classList.add("active");
@@ -3631,6 +3653,220 @@ class NutriRootsApp {
         this.renderMenuGrid();
         this.renderMenuEditor();
         this.closeMenuModal();
+    }
+
+    // --- PANEL SEMANAL E HISTORIAL PARA AYR ---
+    getAyrOrders() {
+        return (this.orders || [])
+            .filter(o => this.isAyrCompany(o.companyName))
+            .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+    }
+
+    async refreshAyrOrders() {
+        if (!this.isAyrCompany(this.clientCompany) || typeof db === "undefined") return;
+        this.ayrOrdersSyncError = false;
+        try {
+            const snapshot = await db.collection("orders").where("companyName", "==", this.clientCompany).get();
+            const remoteOrders = snapshot.docs.map(doc => doc.data()).filter(o => o && o.id);
+            const byId = new Map((this.orders || []).map(o => [o.id, o]));
+            remoteOrders.forEach(o => byId.set(o.id, o));
+            this.orders = Array.from(byId.values());
+            this.saveOrdersToLocalStorage();
+        } catch (error) {
+            console.warn("No se pudieron leer pedidos remotos de AYR:", error);
+            this.ayrOrdersSyncError = true;
+        }
+        if (this.currentView === "ayr-admin") {
+            this.renderAyrAdminView();
+        }
+    }
+
+    getWeekBounds(isoDate) {
+        const d = new Date(isoDate || Date.now());
+        if (Number.isNaN(d.getTime())) return null;
+        // Normalizar a Lunes (inicio de semana) -> Domingo (fin de semana)
+        const day = d.getDay();
+        const diffToMonday = day === 0 ? -6 : 1 - day;
+        const monday = new Date(d.getFullYear(), d.getMonth(), d.getDate() + diffToMonday);
+        const sunday = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 6);
+        const pad = n => String(n).padStart(2, "0");
+        const key = `${monday.getFullYear()}-${pad(monday.getMonth() + 1)}-${pad(monday.getDate())}`;
+        const label = `Semana del ${pad(monday.getDate())}/${pad(monday.getMonth() + 1)} al ${pad(sunday.getDate())}/${pad(sunday.getMonth() + 1)}/${sunday.getFullYear()}`;
+        return { key, label };
+    }
+
+    getFilteredAyrOrders() {
+        const ayrOrders = this.getAyrOrders();
+        if (!this.selectedAyrWeek || this.selectedAyrWeek === "all") {
+            return ayrOrders;
+        }
+        return ayrOrders.filter(o => {
+            const bounds = this.getWeekBounds(o.createdAt);
+            return bounds && bounds.key === this.selectedAyrWeek;
+        });
+    }
+
+    changeAyrWeek(weekKey) {
+        this.selectedAyrWeek = weekKey;
+        this.renderAyrAdminView();
+    }
+
+    renderAyrAdminView() {
+        const weekSelect = document.getElementById("ayr-week-select");
+        const summaryBody = document.getElementById("ayr-summary-table-body");
+        const ordersBody = document.getElementById("ayr-orders-table-body");
+        const statOrders = document.getElementById("ayr-stat-orders");
+        const statItems = document.getElementById("ayr-stat-items");
+        const statPeople = document.getElementById("ayr-stat-people");
+        const syncNotice = document.getElementById("ayr-sync-notice");
+        if (!weekSelect || !summaryBody || !ordersBody) return;
+
+        if (syncNotice) {
+            if (this.ayrOrdersSyncError) {
+                syncNotice.style.display = "block";
+                syncNotice.textContent = "Mostrando pedidos guardados en este dispositivo. Si necesitás ver pedidos cargados desde otras computadoras, verificá los permisos de lectura en Firebase.";
+            } else {
+                syncNotice.style.display = "none";
+            }
+        }
+
+        const ayrOrders = this.getAyrOrders();
+        const currentWeek = this.getWeekBounds(new Date().toISOString());
+        const weeksMap = new Map();
+
+        if (currentWeek) {
+            weeksMap.set(currentWeek.key, `${currentWeek.label} (Semana actual)`);
+        }
+        ayrOrders.forEach(o => {
+            const bounds = this.getWeekBounds(o.createdAt);
+            if (bounds && !weeksMap.has(bounds.key)) {
+                weeksMap.set(bounds.key, bounds.label);
+            }
+        });
+
+        const sortedWeekKeys = Array.from(weeksMap.keys()).sort((a, b) => b.localeCompare(a));
+        if (!this.selectedAyrWeek || (this.selectedAyrWeek !== "all" && !weeksMap.has(this.selectedAyrWeek))) {
+            this.selectedAyrWeek = sortedWeekKeys[0] || "all";
+        }
+
+        weekSelect.innerHTML = sortedWeekKeys
+            .map(key => `<option value="${this.escapeHtml(key)}">${this.escapeHtml(weeksMap.get(key))}</option>`)
+            .join("") + `<option value="all">Todas las semanas (Historial completo)</option>`;
+        weekSelect.value = this.selectedAyrWeek;
+
+        const filteredOrders = this.getFilteredAyrOrders();
+        let totalUnits = 0;
+        const peopleSet = new Set();
+        const dishTotals = new Map();
+
+        filteredOrders.forEach(order => {
+            if (order.customerName) {
+                peopleSet.add(order.customerName.trim().toLowerCase());
+            }
+            (order.items || []).forEach(item => {
+                const qty = Number(item.quantity) || 0;
+                totalUnits += qty;
+                const menuItem = this.menu.find(m => m.id === item.id);
+                const rawTag = item.tag || (menuItem ? menuItem.tag : "");
+                const displayTag = rawTag ? rawTag.replace(/Opción/gi, "Menú") : "Menú";
+                const displayName = (item.name || "").replace(/Menú Ejecutivo:\s*/gi, "").trim();
+                const dishLabel = `${displayTag}: ${displayName}`;
+                dishTotals.set(dishLabel, (dishTotals.get(dishLabel) || 0) + qty);
+            });
+        });
+
+        if (statOrders) statOrders.textContent = filteredOrders.length;
+        if (statItems) statItems.textContent = totalUnits;
+        if (statPeople) statPeople.textContent = peopleSet.size;
+
+        const sortedDishes = Array.from(dishTotals.entries()).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+        if (sortedDishes.length === 0) {
+            summaryBody.innerHTML = `<tr><td colspan="2" style="text-align: center; padding: 1.5rem; color: var(--dark-muted);">No hay viandas cargadas en esta semana.</td></tr>`;
+        } else {
+            summaryBody.innerHTML = sortedDishes.map(([dishLabel, qty]) => `
+                <tr>
+                    <td style="font-weight: 600; color: var(--dark);">${this.escapeHtml(dishLabel)}</td>
+                    <td style="text-align: right; font-weight: 800; color: var(--primary); font-size: 1rem;">${qty}</td>
+                </tr>
+            `).join("");
+        }
+
+        if (filteredOrders.length === 0) {
+            ordersBody.innerHTML = `<tr><td colspan="6" style="text-align: center; padding: 2rem; color: var(--dark-muted);">No hay pedidos registrados para esta semana.</td></tr>`;
+        } else {
+            ordersBody.innerHTML = filteredOrders.map(order => {
+                const dateFormatted = new Date(order.createdAt).toLocaleDateString("es-AR", {
+                    day: "2-digit",
+                    month: "2-digit",
+                    year: "numeric",
+                    hour: "2-digit",
+                    minute: "2-digit"
+                });
+                const itemsHtml = (order.items || []).map(item => {
+                    const menuItem = this.menu.find(m => m.id === item.id);
+                    const rawTag = item.tag || (menuItem ? menuItem.tag : "");
+                    const displayTag = rawTag ? rawTag.replace(/Opción/gi, "Menú") : "Menú";
+                    const displayName = (item.name || "").replace(/Menú Ejecutivo:\s*/gi, "").trim();
+                    return `<div><strong>${this.escapeHtml(displayTag)}:</strong> ${this.escapeHtml(displayName)} <span style="font-weight: 700;">x${item.quantity}</span></div>`;
+                }).join("");
+
+                return `
+                    <tr>
+                        <td style="white-space: nowrap; font-size: 0.85rem;">${this.escapeHtml(dateFormatted)}</td>
+                        <td style="font-weight: 700; color: var(--primary); font-size: 0.85rem;">${this.escapeHtml(order.id)}</td>
+                        <td style="font-weight: 600;">${this.escapeHtml(order.customerName)}</td>
+                        <td style="font-size: 0.85rem; line-height: 1.4;">${itemsHtml}</td>
+                        <td style="font-size: 0.85rem; color: var(--dark-muted);">${order.notes ? this.escapeHtml(order.notes) : "-"}</td>
+                        <td><span class="status-badge ${this.escapeHtml(order.status)}">${this.escapeHtml(this.translateStatus(order.status))}</span></td>
+                    </tr>
+                `;
+            }).join("");
+        }
+    }
+
+    exportAyrWeekCSV() {
+        const filteredOrders = this.getFilteredAyrOrders();
+        if (filteredOrders.length === 0) {
+            alert("No hay pedidos de AYR en esta semana para exportar.");
+            return;
+        }
+        const escapeCell = val => {
+            let cell = val === null || val === undefined ? "" : String(val);
+            if (/^[=+\-@\t\r]/.test(cell)) cell = "'" + cell;
+            cell = cell.replace(/"/g, '""');
+            return cell.search(/("|\n|;)/g) >= 0 ? `"${cell}"` : cell;
+        };
+        const headers = ["Fecha", "ID Pedido", "Persona", "Menu", "Plato", "Cantidad", "Notas", "Estado"];
+        const rows = [];
+        filteredOrders.forEach(order => {
+            const dateStr = new Date(order.createdAt).toLocaleDateString("es-AR");
+            (order.items || []).forEach(item => {
+                const menuItem = this.menu.find(m => m.id === item.id);
+                const rawTag = item.tag || (menuItem ? menuItem.tag : "");
+                const displayTag = rawTag ? rawTag.replace(/Opción/gi, "Menú") : "Menú";
+                const displayName = (item.name || "").replace(/Menú Ejecutivo:\s*/gi, "").trim();
+                rows.push([
+                    dateStr,
+                    order.id,
+                    order.customerName,
+                    displayTag,
+                    displayName,
+                    item.quantity,
+                    order.notes || "",
+                    this.translateStatus(order.status)
+                ].map(escapeCell));
+            });
+        });
+        const csvContent = "\uFEFF" + [headers.join(";"), ...rows.map(r => r.join(";"))].join("\n");
+        const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = `pedidos_ayr_${this.selectedAyrWeek || "historial"}.csv`;
+        link.style.visibility = "hidden";
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
     }
 
     handleLogoError(imgElement) {
