@@ -770,7 +770,8 @@ class NutriRootsApp {
             navZonesLink.style.display = showZones ? "" : "none";
         }
         if (navAdminLink) {
-            navAdminLink.style.display = "";
+            const hideAdminForCompany = !!this.clientCompany && this.catalogType === "corporativo" && !this.adminSession && viewName !== "landing";
+            navAdminLink.style.display = hideAdminForCompany ? "none" : "";
         }
     }
 
@@ -3179,27 +3180,49 @@ class NutriRootsApp {
         }
     }
 
-    openOrderModal(orderId) {
+    openAyrOrderModal(orderId) {
+        if (!this.isAyrCompany(this.clientCompany)) return;
+        const order = this.orders.find(o => o.id === orderId);
+        if (!order || !this.isAyrCompany(order.companyName)) return;
+        this.openOrderModal(orderId, { ayrMode: true });
+    }
+
+    deleteAyrOrder(orderId) {
+        if (!this.isAyrCompany(this.clientCompany)) return;
+        const order = this.orders.find(o => o.id === orderId);
+        if (!order || !this.isAyrCompany(order.companyName)) return;
+        this.deleteOrder(orderId);
+        this.renderAyrAdminView();
+    }
+
+    openOrderModal(orderId, { ayrMode = false } = {}) {
         const modal = document.getElementById("order-modal");
         const order = this.orders.find(o => o.id === orderId);
         if (!order || !modal) return;
 
+        this.editingOrderAsAyr = !!ayrMode;
+
         document.getElementById("order-id-field").value = order.id;
         document.getElementById("order-customerName").value = order.customerName;
         document.getElementById("order-phone").value = order.phone || "";
-        document.getElementById("order-status").value = order.status;
+        const statusEl = document.getElementById("order-status");
+        if (statusEl) {
+            statusEl.value = order.status;
+            const statusGroup = statusEl.closest(".form-group");
+            if (statusGroup) statusGroup.style.display = this.editingOrderAsAyr ? "none" : "";
+        }
         document.getElementById("order-notes").value = order.notes || "";
 
         // Cargar y mostrar/ocultar el campo de empresa
         const companyGroup = document.getElementById("order-companyName-group");
         const companyInput = document.getElementById("order-companyName");
         if (companyGroup && companyInput) {
-            if (this.activeCompany === "corporativo") {
+            if (!this.editingOrderAsAyr && this.activeCompany === "corporativo") {
                 companyGroup.style.display = "block";
                 companyInput.value = order.companyName || "";
             } else {
                 companyGroup.style.display = "none";
-                companyInput.value = "";
+                companyInput.value = this.editingOrderAsAyr ? (order.companyName || "") : "";
             }
         }
 
@@ -3231,18 +3254,21 @@ class NutriRootsApp {
         this.editingOrderItems = (order.items || []).map(item => ({ ...item }));
         this.editingOrderShipping = typeof order.shipping === 'number' ? order.shipping : 0;
 
-        this.populateOrderAddDishSelect();
+        this.populateOrderAddDishSelect({ corporativoOnly: this.editingOrderAsAyr });
         this.renderOrderItemsEdit();
 
         modal.style.display = "flex";
     }
 
-    populateOrderAddDishSelect() {
+    populateOrderAddDishSelect({ corporativoOnly = false } = {}) {
         const select = document.getElementById("order-add-dish-select");
         if (!select) return;
 
         let optionsHtml = '<option value="">-- Seleccionar plato para agregar --</option>';
-        this.menu.forEach(dish => {
+        const dishes = corporativoOnly
+            ? this.menu.filter(d => d.type === "corporativo" || d.type === "ambos")
+            : this.menu;
+        dishes.forEach(dish => {
             optionsHtml += `<option value="${this.escapeHtml(dish.id)}">${this.escapeHtml(dish.name)} ($${(dish.price || 0).toLocaleString("es-AR")})</option>`;
         });
         select.innerHTML = optionsHtml;
@@ -3346,6 +3372,7 @@ class NutriRootsApp {
         if (modal) modal.style.display = "none";
         this.editingOrder = null;
         this.editingOrderItems = [];
+        this.editingOrderAsAyr = false;
     }
 
     handleOrderSubmit(event) {
@@ -3353,19 +3380,35 @@ class NutriRootsApp {
 
         const id = document.getElementById("order-id-field").value;
         const name = document.getElementById("order-customerName").value.trim();
-        const companyName = this.activeCompany === "corporativo"
-            ? document.getElementById("order-companyName").value.trim()
-            : "";
         const phone = document.getElementById("order-phone").value.trim();
         const status = document.getElementById("order-status").value;
         const notes = document.getElementById("order-notes").value.trim();
 
         const order = this.orders.find(o => o.id === id);
         if (order) {
+            if (this.editingOrderAsAyr) {
+                if (!this.isAyrCompany(this.clientCompany) || !this.isAyrCompany(order.companyName)) {
+                    this.closeOrderModal();
+                    return;
+                }
+                if (!this.editingOrderItems || this.editingOrderItems.length === 0) {
+                    alert("El pedido debe tener al menos un plato.");
+                    return;
+                }
+            }
+
+            const companyName = this.editingOrderAsAyr
+                ? (order.companyName || "")
+                : (this.activeCompany === "corporativo"
+                    ? document.getElementById("order-companyName").value.trim()
+                    : "");
+
             order.customerName = name;
             order.companyName = companyName;
             order.phone = phone;
-            order.status = status;
+            if (!this.editingOrderAsAyr) {
+                order.status = status;
+            }
             order.notes = notes;
 
             // Actualizar lista de platos y recalcular totales
@@ -3391,10 +3434,14 @@ class NutriRootsApp {
                 this.backupOrder(order);
             }
 
+            const wasAyr = this.editingOrderAsAyr;
             this.saveOrdersToLocalStorage();
             this.updateAdminStats();
             this.renderOrdersTable();
             this.closeOrderModal();
+            if (wasAyr) {
+                this.renderAyrAdminView();
+            }
         }
     }
 
@@ -3666,7 +3713,8 @@ class NutriRootsApp {
         if (!this.isAyrCompany(this.clientCompany) || typeof db === "undefined") return;
         this.ayrOrdersSyncError = false;
         try {
-            const snapshot = await db.collection("orders").where("companyName", "==", this.clientCompany).get();
+            const ayrVariants = Array.from(new Set([this.clientCompany, "ayr", "AYR", "Ayr"].filter(Boolean)));
+            const snapshot = await db.collection("orders").where("companyName", "in", ayrVariants).get();
             const remoteOrders = snapshot.docs.map(doc => doc.data()).filter(o => o && o.id);
             const byId = new Map((this.orders || []).map(o => [o.id, o]));
             remoteOrders.forEach(o => byId.set(o.id, o));
@@ -3792,7 +3840,7 @@ class NutriRootsApp {
         }
 
         if (filteredOrders.length === 0) {
-            ordersBody.innerHTML = `<tr><td colspan="6" style="text-align: center; padding: 2rem; color: var(--dark-muted);">No hay pedidos registrados para esta semana.</td></tr>`;
+            ordersBody.innerHTML = `<tr><td colspan="7" style="text-align: center; padding: 2rem; color: var(--dark-muted);">No hay pedidos registrados para esta semana.</td></tr>`;
         } else {
             ordersBody.innerHTML = filteredOrders.map(order => {
                 const dateFormatted = new Date(order.createdAt).toLocaleDateString("es-AR", {
@@ -3818,6 +3866,10 @@ class NutriRootsApp {
                         <td style="font-size: 0.85rem; line-height: 1.4;">${itemsHtml}</td>
                         <td style="font-size: 0.85rem; color: var(--dark-muted);">${order.notes ? this.escapeHtml(order.notes) : "-"}</td>
                         <td><span class="status-badge ${this.escapeHtml(order.status)}">${this.escapeHtml(this.translateStatus(order.status))}</span></td>
+                        <td style="text-align: center; white-space: nowrap;">
+                            <button class="btn-icon edit" onclick="app.openAyrOrderModal('${this.escapeHtml(order.id)}')" title="Editar Pedido">${APP_ICONS.edit}</button>
+                            <button class="btn-icon delete" onclick="app.deleteAyrOrder('${this.escapeHtml(order.id)}')" title="Eliminar Pedido">${APP_ICONS.delete}</button>
+                        </td>
                     </tr>
                 `;
             }).join("");
